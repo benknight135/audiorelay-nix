@@ -7,11 +7,15 @@
 
   outputs = { self, nixpkgs }:
     let
-      system = "x86_64-linux";
+      systems = [ "x86_64-linux" ];
     in {
-      packages.${system} = { pkgs, ... }:
-        pkgs.callPackage ./default.nix {};
+      packages = nixpkgs.lib.genAttrs systems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        pkgs.callPackage ./default.nix {}
+      );
 
-      defaultPackage.${system} = self.packages.${system};
+      defaultPackage = self.packages;
     };
 }
