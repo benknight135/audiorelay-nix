@@ -35,7 +35,7 @@ jobs:
 
       - name: Check flake
         if: hashFiles('flake.lock') != ''
-        run: nix flake check --all-systems --no-build --no-update-lock-file
+        run: nix flake check --all-systems --no-update-lock-file
 
       - name: Build package
         if: hashFiles('flake.lock') != ''
