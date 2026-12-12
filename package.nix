@@ -31,19 +31,26 @@
 , ...
 }:
 
-stdenv.mkDerivation rec {
+stdenv.mkDerivation (finalAttrs: {
   pname = "audiorelay";
   version = "1.0.0-alpha09";
 
   src = fetchurl {
-    url = "https://dl.audiorelay.net/setups/linux/audiorelay-1.0.0-alpha09-x64.tar.gz";
-    sha256 = "0iw5qrg3bjzbiai3ch2widzshc754nkg5m3ngvqzwmpjw7n7i6x7";
+    url = "https://dl.audiorelay.net/setups/linux/audiorelay-${finalAttrs.version}-x64.tar.gz";
+    hash = "sha256-p5t47OHyVv7xfnbU8qYl5TCof4tcQDaiiuvLNV7GhUc=";
   };
+
+  sourceRoot = ".";
+
+  strictDeps = true;
 
   nativeBuildInputs = [
     autoPatchelfHook
     makeWrapper
   ];
+
+  dontBuild = true;
+  dontConfigure = true;
 
   buildInputs = [
     # X11 + GTK stack (auto-injected)
@@ -74,10 +81,6 @@ stdenv.mkDerivation rec {
     categories = [ "AudioVideo" "Audio" "Network" ];
   };
 
-  unpackPhase = ''
-    tar -xzf $src
-  '';
-
   installPhase = ''
     runHook preInstall
 
@@ -86,9 +89,6 @@ stdenv.mkDerivation rec {
 
     cp -r AudioRelay/* $out/share/audiorelay/
 
-    patchelf --set-interpreter "$(cat $NIX_CC/nix-support/dynamic-linker)" \
-      $out/share/audiorelay/bin/AudioRelay
-
     makeWrapper $out/share/audiorelay/bin/AudioRelay $out/bin/audiorelay \
       --set JAVA_HOME $out/share/audiorelay/lib/runtime \
       --prefix PATH : "$out/share/audiorelay/lib/runtime/bin"
@@ -96,7 +96,7 @@ stdenv.mkDerivation rec {
     install -Dm644 AudioRelay/lib/AudioRelay.png \
       $out/share/icons/hicolor/512x512/apps/audiorelay.png
 
-    install -Dm644 ${desktopItem}/share/applications/audiorelay.desktop \
+    install -Dm644 ${finalAttrs.desktopItem}/share/applications/audiorelay.desktop \
       $out/share/applications/audiorelay.desktop
 
     runHook postInstall
@@ -110,4 +110,4 @@ stdenv.mkDerivation rec {
     mainProgram = "audiorelay";
     sourceProvenance = with sourceTypes; [ binaryNativeCode ];
   };
-}
+})
