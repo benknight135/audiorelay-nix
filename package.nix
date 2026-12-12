@@ -19,6 +19,7 @@
 , glib
 , libnotify
 , mesa
+, libglvnd
 , alsa-lib
 , pulseaudio
 , avahi
@@ -53,23 +54,37 @@ stdenv.mkDerivation (finalAttrs: {
   dontConfigure = true;
 
   buildInputs = [
-    # X11 + GTK stack (auto-injected)
+    # Libraries referenced by the bundled ELF objects' DT_NEEDED entries.
     libX11 libXext libXi libXrender libXtst
     cairo harfbuzz pango atk gdk-pixbuf gtk3
     fontconfig glib libnotify mesa
+    libglvnd
 
-    # Audio + networking
+    # Audio and service libraries used by the bundled native integrations.
     alsa-lib pulseaudio avahi
 
-    # Ayatana indicators
+    # Ayatana indicator support used by the desktop tray integration.
     libayatana-appindicator
     libayatana-indicator
     ayatana-ido
     libdbusmenu
 
-    # Misc
+    # Other directly linked runtime libraries.
     libsecret
     zlib
+  ];
+
+  # These integrations are loaded by name at runtime rather than necessarily
+  # appearing in every ELF object's DT_NEEDED list.  Keep their library
+  # directories in the patched RPATH without ignoring any unresolved SONAMEs.
+  runtimeDependencies = [
+    alsa-lib
+    pulseaudio
+    libnotify
+    libayatana-appindicator
+    libayatana-indicator
+    ayatana-ido
+    libdbusmenu
   ];
 
   desktopItem = makeDesktopItem {
