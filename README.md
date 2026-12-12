@@ -1,8 +1,7 @@
 # AudioRelay Nix package
 
 This repository packages the working [AudioRelay](https://audiorelay.net/)
-`1.0.0-alpha09` Linux release
-for `x86_64-linux`.
+Linux release for `x86_64-linux`.
 
 ## Important limitations
 
@@ -17,8 +16,8 @@ upstream licensing or redistribution permission changes. See
 [issue #6](https://github.com/benknight135/audiorelay-nix/issues/6) for the
 metadata and licensing rationale.
 
-The package intentionally targets `1.0.0-alpha09`, which is the working
-release used here. It does not target the older `0.27.5` archive.
+The package intentionally targets the working upstream Linux archive selected
+in `package.nix`.
 
 ## Requirements
 
@@ -102,17 +101,9 @@ When updating the upstream archive:
 8. Repeat the manual X11, PulseAudio, discovery, playback, and capture tests.
 9. Update this README when the supported release or runtime assumptions change.
 
-The current source archive is:
-
-```text
-https://dl.audiorelay.net/setups/linux/audiorelay-1.0.0-alpha09-x64.tar.gz
-```
-
-Its recorded hash is:
-
-```text
-sha256-p5t47OHyVv7xfnbU8qYl5TCof4tcQDaiiuvLNV7GhUc=
-```
+The current source archive URL and recorded SRI hash are kept in
+`package.nix` so the derivation remains the single source of truth when the
+upstream release changes.
 
 ## Future Nixpkgs migration
 
