@@ -125,9 +125,28 @@ stdenv.mkDerivation (finalAttrs: {
   meta = with lib; {
     description = "Stream audio between your devices";
     homepage = "https://audiorelay.net/";
+    downloadPage = "https://audiorelay.net/downloads";
+    longDescription = ''
+      AudioRelay ${finalAttrs.version} for x86_64 Linux, packaged from the
+      upstream binary archive at
+      https://dl.audiorelay.net/setups/linux/audiorelay-${finalAttrs.version}-x64.tar.gz.
+      The upstream project does not publish source code or a public license
+      granting redistribution, so this package is conservatively marked
+      unfree and should not be treated as unfreeRedistributable.
+    '';
     license = licenses.unfree;
+    maintainers = [
+      {
+        name = "benknight135";
+        github = "benknight135";
+        githubId = 22546521;
+      }
+    ];
     platforms = [ "x86_64-linux" ];
     mainProgram = "audiorelay";
-    sourceProvenance = with sourceTypes; [ binaryNativeCode ];
+    sourceProvenance = with sourceTypes; [
+      binaryBytecode
+      binaryNativeCode
+    ];
   };
 })
