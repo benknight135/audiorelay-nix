@@ -91,7 +91,7 @@ stdenv.mkDerivation rec {
 
     makeWrapper $out/share/audiorelay/bin/AudioRelay $out/bin/audiorelay \
       --set JAVA_HOME $out/share/audiorelay/lib/runtime \
-      --set PATH "$out/share/audiorelay/lib/runtime/bin:$PATH"
+      --prefix PATH : "$out/share/audiorelay/lib/runtime/bin"
 
     install -Dm644 AudioRelay/lib/AudioRelay.png \
       $out/share/icons/hicolor/512x512/apps/audiorelay.png
