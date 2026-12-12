@@ -85,13 +85,15 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preInstall
 
     install -Dm755 AudioRelay/bin/AudioRelay \
-      $out/share/audiorelay/bin/AudioRelay
+      $out/libexec/audiorelay/bin/AudioRelay
 
-    cp -r AudioRelay/* $out/share/audiorelay/
+    cp -r AudioRelay/* $out/libexec/audiorelay/
 
-    makeWrapper $out/share/audiorelay/bin/AudioRelay $out/bin/audiorelay \
-      --set JAVA_HOME $out/share/audiorelay/lib/runtime \
-      --prefix PATH : "$out/share/audiorelay/lib/runtime/bin"
+    # Keep relative paths in the bundled launcher rooted at the application tree.
+    makeWrapper $out/libexec/audiorelay/bin/AudioRelay $out/bin/audiorelay \
+      --chdir $out/libexec/audiorelay \
+      --set JAVA_HOME $out/libexec/audiorelay/lib/runtime \
+      --prefix PATH : "$out/libexec/audiorelay/lib/runtime/bin"
 
     install -Dm644 AudioRelay/lib/AudioRelay.png \
       $out/share/icons/hicolor/512x512/apps/audiorelay.png
