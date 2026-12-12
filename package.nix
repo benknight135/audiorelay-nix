@@ -35,11 +35,11 @@
 
 stdenv.mkDerivation (finalAttrs: {
   pname = "audiorelay";
-  version = "1.0.0-alpha09";
+  version = "1.0.0-beta02";
 
   src = fetchurl {
     url = "https://dl.audiorelay.net/setups/linux/audiorelay-${finalAttrs.version}-x64.tar.gz";
-    hash = "sha256-p5t47OHyVv7xfnbU8qYl5TCof4tcQDaiiuvLNV7GhUc=";
+    hash = "sha256-/7ndTchtnCXmlWbK5uehcnVpURgOJjGapXIL8x9VdpI=";
   };
 
   sourceRoot = ".";
