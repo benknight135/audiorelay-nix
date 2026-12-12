@@ -3,6 +3,7 @@
 , fetchurl
 , autoPatchelfHook
 , makeWrapper
+, copyDesktopItems
 , makeDesktopItem
 , libX11
 , libXext
@@ -48,6 +49,7 @@ stdenv.mkDerivation (finalAttrs: {
   nativeBuildInputs = [
     autoPatchelfHook
     makeWrapper
+    copyDesktopItems
   ];
 
   dontBuild = true;
@@ -87,14 +89,16 @@ stdenv.mkDerivation (finalAttrs: {
     libdbusmenu
   ];
 
-  desktopItem = makeDesktopItem {
-    name = "audiorelay";
-    desktopName = "AudioRelay";
-    exec = "audiorelay";
-    icon = "audiorelay";
-    comment = "Stream audio between devices";
-    categories = [ "AudioVideo" "Audio" "Network" ];
-  };
+  desktopItems = [
+    (makeDesktopItem {
+      name = "audiorelay";
+      desktopName = "AudioRelay";
+      exec = "audiorelay";
+      icon = "audiorelay";
+      comment = "Stream audio between devices";
+      categories = [ "AudioVideo" "Audio" "Network" ];
+    })
+  ];
 
   installPhase = ''
     runHook preInstall
@@ -113,8 +117,7 @@ stdenv.mkDerivation (finalAttrs: {
     install -Dm644 AudioRelay/lib/AudioRelay.png \
       $out/share/icons/hicolor/512x512/apps/audiorelay.png
 
-    install -Dm644 ${finalAttrs.desktopItem}/share/applications/audiorelay.desktop \
-      $out/share/applications/audiorelay.desktop
+    copyDesktopItems
 
     runHook postInstall
   '';
