@@ -1,0 +1,337 @@
+name: Update AudioRelay
+
+on:
+  schedule:
+    # Run weekly, away from the top of the hour to reduce GitHub Actions queue delays.
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-audiorelay
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Check upstream release and open update PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Find newer AudioRelay releases
+        id: releases
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          readonly FORUM_BASE="https://community.audiorelay.net"
+          readonly CATEGORY_URL="${FORUM_BASE}/c/releases/9.json"
+          readonly USER_AGENT="audiorelay-nix-updater/1.0 (+https://github.com/benknight135/audiorelay-nix)"
+          readonly WORK_DIR="${RUNNER_TEMP}/audiorelay-update"
+          mkdir -p "$WORK_DIR"
+
+          # Read the version currently packaged. Fail if package.nix no longer
+          # has the simple, single-assignment layout this updater expects.
+          mapfile -t current_versions < <(
+            sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*;.*/\1/p' package.nix
+          )
+
+          if [[ "${#current_versions[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one version assignment in package.nix."
+            exit 1
+          fi
+
+          current_version="${current_versions[0]}"
+          if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]+)?$ ]]; then
+            echo "::error::The packaged version has an unsupported format: ${current_version}"
+            exit 1
+          fi
+          echo "Current packaged AudioRelay version: ${current_version}"
+
+          # Download the Releases category and verify that Discourse returned
+          # the topic list before attempting to compare versions.
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --retry 3 \
+            --retry-delay 2 \
+            --user-agent "$USER_AGENT" \
+            "$CATEGORY_URL" \
+            --output "$WORK_DIR/releases.json"
+
+          if ! jq -e '.topic_list.topics | type == "array"' "$WORK_DIR/releases.json" >/dev/null; then
+            echo "::error::AudioRelay's Releases category returned an unexpected response."
+            exit 1
+          fi
+
+          # Compare semantic versions, including alpha/beta/rc suffixes. A final
+          # release sorts after its prereleases (for example, 1.0.0 > 1.0.0-rc1).
+          jq -r --arg current "$current_version" '
+            def version_key($value):
+              ($value | capture("^(?<major>[0-9]+)\\.(?<minor>[0-9]+)\\.(?<patch>[0-9]+)(?:-(?<channel>alpha|beta|rc)(?<sequence>[0-9]+))?$")) as $parts
+              | [
+                  ($parts.major | tonumber),
+                  ($parts.minor | tonumber),
+                  ($parts.patch | tonumber),
+                  (if ($parts.channel // "") == "alpha" then 0
+                   elif ($parts.channel // "") == "beta" then 1
+                   elif ($parts.channel // "") == "rc" then 2
+                   else 3 end),
+                  (($parts.sequence // "0") | tonumber)
+                ];
+
+            [
+              .topic_list.topics[]?
+              | . as $topic
+              | (try ($topic.title | capture("(?<version>[0-9]+\\.[0-9]+\\.[0-9]+(?:-(?:alpha|beta|rc)[0-9]+)?)").version) catch null) as $version
+              | select($version != null)
+              | select(version_key($version) > version_key($current))
+              | {version: $version, id: $topic.id, slug: $topic.slug}
+            ]
+            | sort_by(version_key(.version))
+            | reverse[]
+            | [.version, (.id | tostring), .slug]
+            | @tsv
+          ' "$WORK_DIR/releases.json" > "$WORK_DIR/candidates.tsv"
+
+          if [[ ! -s "$WORK_DIR/candidates.tsv" ]]; then
+            echo "AudioRelay ${current_version} is already the newest version listed in the Releases category."
+            echo "candidates_found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Found newer release announcements; checking them for the Linux x64 archive."
+          echo "candidates_found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Find the Linux x64 archive in a release announcement
+        id: release
+        if: steps.releases.outputs.candidates_found == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          readonly FORUM_BASE="https://community.audiorelay.net"
+          readonly USER_AGENT="audiorelay-nix-updater/1.0 (+https://github.com/benknight135/audiorelay-nix)"
+          readonly WORK_DIR="${RUNNER_TEMP}/audiorelay-update"
+
+          # Inspect newer announcements from newest to oldest. A release is only
+          # suitable if it provides the Linux x64 tarball used by package.nix.
+          while IFS=$'\t' read -r candidate_version topic_id topic_slug; do
+            if [[ ! "$topic_id" =~ ^[0-9]+$ || ! "$topic_slug" =~ ^[a-z0-9-]+$ ]]; then
+              echo "::error::AudioRelay returned invalid release topic metadata."
+              exit 1
+            fi
+
+            topic_url="${FORUM_BASE}/t/${topic_slug}/${topic_id}.json"
+            topic_file="$WORK_DIR/topic-${topic_id}.json"
+
+            curl \
+              --fail \
+              --silent \
+              --show-error \
+              --location \
+              --retry 3 \
+              --retry-delay 2 \
+              --user-agent "$USER_AGENT" \
+              "$topic_url" \
+              --output "$topic_file"
+
+            if ! jq -e '.post_stream.posts[0].cooked | type == "string"' "$topic_file" >/dev/null; then
+              echo "::error::The AudioRelay release announcement for ${candidate_version} had no readable first post."
+              exit 1
+            fi
+
+            # Discourse provides the announcement as rendered HTML in `cooked`.
+            release_link="$(jq -r '
+              .post_stream.posts[0].cooked
+              | [
+                  scan("(?is)<a\\b[^>]*href=\\\"([^\\\"]+)\\\"[^>]*>(.*?)</a>")
+                  | select(.[1] | gsub("<[^>]*>"; " ") | ascii_downcase | contains("linux tarball x64"))
+                  | .[0]
+                ][0] // empty
+            ' "$topic_file")"
+
+            if [[ -z "$release_link" ]]; then
+              echo "AudioRelay ${candidate_version} does not publish a Linux tarball x64; checking the next announcement."
+              continue
+            fi
+
+            # Fail closed if upstream changes the download host or archive naming
+            # convention. Do not hash an unrelated or unexpected file.
+            if [[ ! "$release_link" =~ ^https://dl\.audiorelay\.net/setups/linux/audiorelay-([0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]+)?)-x64\.tar\.gz(\?.*)?$ ]]; then
+              echo "::error::Unexpected Linux x64 archive URL in AudioRelay ${candidate_version}: ${release_link}"
+              exit 1
+            fi
+
+            archive_version="${BASH_REMATCH[1]}"
+            if [[ "$archive_version" != "$candidate_version" ]]; then
+              echo "::error::Announcement version ${candidate_version} does not match archive version ${archive_version}."
+              exit 1
+            fi
+
+            cp "$topic_file" "$WORK_DIR/release.json"
+            echo "version=${candidate_version}" >> "$GITHUB_OUTPUT"
+            echo "archive_url=${release_link}" >> "$GITHUB_OUTPUT"
+            echo "release_url=${FORUM_BASE}/t/${topic_slug}/${topic_id}" >> "$GITHUB_OUTPUT"
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+            echo "Selected AudioRelay ${candidate_version}."
+            exit 0
+          done < "$WORK_DIR/candidates.tsv"
+
+          echo "No newer AudioRelay release with a Linux x64 tarball was found."
+          echo "updated=false" >> "$GITHUB_OUTPUT"
+
+      - name: Extract the release changelog
+        id: changelog
+        if: steps.release.outputs.updated == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          readonly WORK_DIR="${RUNNER_TEMP}/audiorelay-update"
+
+          # Keep the Changelog section (including platform-specific subsections)
+          # and stop before historical versions, known issues or other notes.
+          # If no Changelog heading exists, leave the PR with just the release link.
+          release_notes="$(jq -r '
+            .post_stream.posts[0].cooked
+            | (try (capture("(?is)<h[1-6][^>]*>\\s*Changelog\\s*</h[1-6]>(?<section>.*)").section) catch "")
+            | sub("(?is)<h[1-6][^>]*>\\s*(Previous versions|Known issues|Limitations|Notes|Account / Web purchase|Feedback)\\b.*$"; "")
+            | gsub("(?is)<br\\s*/?>"; "\n")
+            | gsub("(?is)<li\\b[^>]*>"; "- ")
+            | gsub("(?is)</li>"; "\n")
+            | gsub("(?is)<(ul|ol)\\b[^>]*>"; "\n")
+            | gsub("(?is)</(ul|ol)\\b[^>]*>"; "")
+            | gsub("(?is)<h[1-6]\\b[^>]*>"; "\n**")
+            | gsub("(?is)</h[1-6]>"; "**\n")
+            | gsub("(?is)<p\\b[^>]*>"; "")
+            | gsub("(?is)</p>"; "\n")
+            | gsub("(?is)<code\\b[^>]*>"; "`")
+            | gsub("(?is)</code>"; "`")
+            | gsub("(?is)<[^>]+>"; "")
+            | gsub("&nbsp;|&#160;"; " ")
+            | gsub("&amp;"; "&")
+            | gsub("&quot;"; "\"")
+            | gsub("&#39;|&apos;"; "\u0027")
+            | gsub("&ldquo;"; "“")
+            | gsub("&rdquo;"; "”")
+            | gsub("&lsquo;"; "'")
+            | gsub("&rsquo;"; "'")
+            | gsub("&hellip;"; "…")
+            | gsub("&ndash;"; "-")
+            | gsub("&mdash;"; "—")
+            | gsub("&lt;"; "<")
+            | gsub("&gt;"; ">")
+            | gsub("[ \\t]+\\n"; "\n")
+            | gsub("\\n[ \\t]+"; "\n")
+            | gsub("\\n{3,}"; "\n\n")
+            | gsub("^\\s+|\\s+$"; "")
+            | if length > 2500 then .[0:2497] + "..." else . end
+          ' "$WORK_DIR/release.json")"
+
+          if [[ -n "$release_notes" ]]; then
+            release_notes=$'### Changelog\n\n'"$release_notes"
+          fi
+
+          # Use a generated delimiter so release-note content cannot terminate
+          # the multiline GitHub Actions output accidentally.
+          notes_delimiter="CHANGELOG_$(openssl rand -hex 16)"
+          {
+            echo "release_notes<<${notes_delimiter}"
+            printf '%s\n' "$release_notes"
+            echo "$notes_delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the release and calculate its SHA-256 hash
+        id: hash
+        if: steps.release.outputs.updated == 'true'
+        shell: bash
+        env:
+          ARCHIVE_URL: ${{ steps.release.outputs.archive_url }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -Eeuo pipefail
+
+          readonly WORK_DIR="${RUNNER_TEMP}/audiorelay-update"
+          archive_file="$WORK_DIR/audiorelay-${VERSION}-x64.tar.gz"
+
+          curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --retry 3 \
+            --retry-delay 2 \
+            --user-agent "audiorelay-nix-updater/1.0 (+https://github.com/benknight135/audiorelay-nix)" \
+            "$ARCHIVE_URL" \
+            --output "$archive_file"
+
+          if [[ ! -s "$archive_file" ]]; then
+            echo "::error::The AudioRelay archive downloaded as an empty file."
+            exit 1
+          fi
+
+          archive_sha256="$(openssl dgst -sha256 -binary "$archive_file" | base64 -w 0)"
+          sri_hash="sha256-${archive_sha256}"
+          echo "Calculated archive hash: ${sri_hash}"
+          echo "sri_hash=${sri_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Update package.nix
+        id: package
+        if: steps.release.outputs.updated == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SRI_HASH: ${{ steps.hash.outputs.sri_hash }}
+        run: |
+          set -Eeuo pipefail
+
+          # Confirm the expected package layout before making a narrowly scoped
+          # change to the version and source hash assignments.
+          version_assignments="$(grep -Ec '^[[:space:]]*version[[:space:]]*=' package.nix || true)"
+          hash_assignments="$(grep -Ec '^[[:space:]]*hash[[:space:]]*=' package.nix || true)"
+          if [[ "$version_assignments" -ne 1 || "$hash_assignments" -ne 1 ]]; then
+            echo "::error::Refusing to update package.nix: expected exactly one version and one hash assignment."
+            exit 1
+          fi
+
+          sed -i -E \
+            -e "s|^([[:space:]]*version[[:space:]]*=[[:space:]]*\")[^\"]+(\";)$|\\1${VERSION}\\2|" \
+            -e "s|^([[:space:]]*hash[[:space:]]*=[[:space:]]*\")[^\"]+(\";)$|\\1${SRI_HASH}\\2|" \
+            package.nix
+
+          updated_version="$(sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*;.*/\1/p' package.nix)"
+          updated_hash="$(sed -nE 's/^[[:space:]]*hash[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*;.*/\1/p' package.nix)"
+
+          if [[ "$updated_version" != "$VERSION" || "$updated_hash" != "$SRI_HASH" ]]; then
+            echo "::error::The package.nix update did not produce the expected version and hash."
+            exit 1
+          fi
+
+          git diff --check
+          git diff -- package.nix
+
+      - name: Create or update pull request
+        if: steps.release.outputs.updated == 'true'
+        uses: peter-evans/create-pull-request@v8.1.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: automation/audiorelay-update
+          delete-branch: true
+          add-paths: package.nix
+          commit-message: "audiorelay: update to ${{ steps.release.outputs.version }}"
+          title: "audiorelay: update to ${{ steps.release.outputs.version }}"
+          body: |
+            ## AudioRelay ${{ steps.release.outputs.version }}
+
+            [Release announcement](${{ steps.release.outputs.release_url }})
+
+            ${{ steps.changelog.outputs.release_notes }}
