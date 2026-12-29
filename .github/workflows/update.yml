@@ -2,8 +2,8 @@ name: Update AudioRelay
 
 on:
   schedule:
-    # Run weekly, away from the top of the hour to reduce GitHub Actions queue delays.
-    - cron: "23 6 * * 1"
+    # Run every other day, away from the top of the hour to reduce GitHub Actions queue delays.
+    - cron: "23 6 */2 * *"
   workflow_dispatch:
 
 permissions:
